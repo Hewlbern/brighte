@@ -11,7 +11,8 @@
     "migrate:rollback": "knex migrate:rollback --knexfile src/db/knexfile.ts",
     "seed": "knex seed:run --knexfile src/db/knexfile.ts",
     "test": "jest --runInBand --forceExit --detectOpenHandles",
-    "test:watch": "jest --runInBand --watch --forceExit --detectOpenHandles"
+    "test:watch": "jest --runInBand --watch --forceExit --detectOpenHandles",
+    "smoke": "./scripts/smoke-test.sh"
   },
   "license": "MIT",
   "dependencies": {
