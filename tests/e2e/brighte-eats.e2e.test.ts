@@ -227,6 +227,7 @@ describe("E2E: Brighte Eats expression-of-interest flow", () => {
 // ---------------------------------------------------------------------------
 
 describe("E2E: required fields must not become optional", () => {
+  // Validation layer: invalid values are rejected even when present
   it.each([
     ["name", { name: "" }],
     ["email (invalid)", { email: "not-an-email" }],
@@ -241,11 +242,35 @@ describe("E2E: required fields must not become optional", () => {
     expect(body.data).toBeNull();
   });
 
-  it("GraphQL layer rejects missing required arguments", async () => {
-    const { body } = await gql(`
-      mutation { register(name: "Test", email: "t@t.com") { id } }
-    `);
+  // Schema layer: each field omitted individually.
+  // If any field's `!` is removed from the schema, the corresponding test breaks.
+  it.each([
+    ["name", `mutation { register(email: "a@b.com", mobile: "0412345678", postcode: "2000", services: ["delivery"]) { id } }`],
+    ["email", `mutation { register(name: "X", mobile: "0412345678", postcode: "2000", services: ["delivery"]) { id } }`],
+    ["mobile", `mutation { register(name: "X", email: "a@b.com", postcode: "2000", services: ["delivery"]) { id } }`],
+    ["postcode", `mutation { register(name: "X", email: "a@b.com", mobile: "0412345678", services: ["delivery"]) { id } }`],
+    ["services", `mutation { register(name: "X", email: "a@b.com", mobile: "0412345678", postcode: "2000") { id } }`],
+  ])("GraphQL schema rejects mutation when %s is omitted", async (_field, query) => {
+    const { body } = await gql(query);
     expect(body.errors).toBeDefined();
+    expect(body.errors.length).toBeGreaterThan(0);
+  });
+
+  // Response shape: all fields present and non-null on a successful registration
+  it("register response includes all required fields as non-null", async () => {
+    const { body } = await gql(REGISTER, lead());
+    expect(body.errors).toBeUndefined();
+
+    const registered = body.data.register;
+    expect(registered.id).not.toBeNull();
+    expect(registered.name).not.toBeNull();
+    expect(registered.email).not.toBeNull();
+    expect(registered.mobile).not.toBeNull();
+    expect(registered.postcode).not.toBeNull();
+    expect(registered.services).not.toBeNull();
+    expect(registered.services.length).toBeGreaterThan(0);
+    expect(registered.createdAt).not.toBeNull();
+    expect(registered.updatedAt).not.toBeNull();
   });
 });
 

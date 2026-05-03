@@ -130,8 +130,11 @@ describe("register mutation", () => {
   });
 
   // --- Regression: required fields must not become optional ---
+  // These tests catch TWO layers of regression:
+  //   (a) Invalid values → Zod validation rejects them
+  //   (b) Omitted fields → GraphQL schema's `!` non-null enforcement rejects them
 
-  it("rejects missing name", async () => {
+  it("rejects empty name", async () => {
     const res = await server.executeOperation({
       query: REGISTER_MUTATION,
       variables: validInput({ name: "" }),
@@ -142,7 +145,7 @@ describe("register mutation", () => {
     expect(errors.length).toBeGreaterThan(0);
   });
 
-  it("rejects missing email", async () => {
+  it("rejects invalid email", async () => {
     const res = await server.executeOperation({
       query: REGISTER_MUTATION,
       variables: validInput({ email: "not-an-email" }),
@@ -180,6 +183,39 @@ describe("register mutation", () => {
 
     const errors = (res.body as any).singleResult.errors;
     expect(errors).toBeDefined();
+  });
+
+  // Schema-level: each required argument omitted individually.
+  // If any field's `!` is removed from the schema, the corresponding test breaks.
+  it.each([
+    ["name", `mutation { register(email: "a@b.com", mobile: "0412345678", postcode: "2000", services: ["delivery"]) { id } }`],
+    ["email", `mutation { register(name: "X", mobile: "0412345678", postcode: "2000", services: ["delivery"]) { id } }`],
+    ["mobile", `mutation { register(name: "X", email: "a@b.com", postcode: "2000", services: ["delivery"]) { id } }`],
+    ["postcode", `mutation { register(name: "X", email: "a@b.com", mobile: "0412345678", services: ["delivery"]) { id } }`],
+    ["services", `mutation { register(name: "X", email: "a@b.com", mobile: "0412345678", postcode: "2000") { id } }`],
+  ])("GraphQL schema rejects mutation when %s is omitted", async (_field, query) => {
+    const res = await server.executeOperation({ query });
+    const errors = (res.body as any).singleResult.errors;
+    expect(errors).toBeDefined();
+    expect(errors.length).toBeGreaterThan(0);
+  });
+
+  it("register response includes all required fields as non-null", async () => {
+    const res = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput(),
+    });
+
+    const data = (res.body as any).singleResult.data.register;
+    expect(data.id).not.toBeNull();
+    expect(data.name).not.toBeNull();
+    expect(data.email).not.toBeNull();
+    expect(data.mobile).not.toBeNull();
+    expect(data.postcode).not.toBeNull();
+    expect(data.services).not.toBeNull();
+    expect(data.services.length).toBeGreaterThan(0);
+    expect(data.createdAt).not.toBeNull();
+    expect(data.updatedAt).not.toBeNull();
   });
 
   // --- Regression: new service type handling ---
@@ -333,7 +369,7 @@ describe("leads query", () => {
 
   // --- Regression: sorting must be newest-first ---
 
-  it("returns leads sorted by createdAt descending", async () => {
+  it("returns leads sorted by createdAt descending (newest first)", async () => {
     await seedLeads(5);
 
     const res = await server.executeOperation({
@@ -342,9 +378,39 @@ describe("leads query", () => {
     });
 
     const data = (res.body as any).singleResult.data;
-    const timestamps = data.leads.items.map((l: any) => l.createdAt);
-    const sorted = [...timestamps].sort().reverse();
-    expect(timestamps).toEqual(sorted);
+    const timestamps: string[] = data.leads.items.map((l: any) => l.createdAt);
+
+    for (let i = 1; i < timestamps.length; i++) {
+      expect(timestamps[i - 1] >= timestamps[i]).toBe(true);
+    }
+  });
+
+  it("maintains consistent sort order across paginated pages", async () => {
+    await seedLeads(6);
+
+    const page1 = await server.executeOperation({
+      query: LEADS_QUERY,
+      variables: { limit: 3, offset: 0 },
+    });
+    const page2 = await server.executeOperation({
+      query: LEADS_QUERY,
+      variables: { limit: 3, offset: 3 },
+    });
+
+    const allItems = [
+      ...(page1.body as any).singleResult.data.leads.items,
+      ...(page2.body as any).singleResult.data.leads.items,
+    ];
+
+    // No duplicate IDs across pages
+    const ids = allItems.map((l: any) => l.id);
+    expect(new Set(ids).size).toBe(6);
+
+    // Timestamps are non-increasing across both pages combined
+    const timestamps: string[] = allItems.map((l: any) => l.createdAt);
+    for (let i = 1; i < timestamps.length; i++) {
+      expect(timestamps[i - 1] >= timestamps[i]).toBe(true);
+    }
   });
 
   // --- Regression: filtering by service type ---
