@@ -248,6 +248,19 @@ describe("register mutation", () => {
     await db("service_types").where({ key: "catering" }).del();
   });
 
+  // --- Regression: new service type handling ---
+
+  it("rejects a mix of valid and invalid service types", async () => {
+    const res = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ services: ["delivery", "catering"] }),
+    });
+
+    const errors = (res.body as any).singleResult.errors;
+    expect(errors).toBeDefined();
+    expect(errors[0].message).toContain("catering");
+  });
+
   // --- Idempotency: duplicate email ---
 
   it("rejects duplicate email registration", async () => {
@@ -265,6 +278,61 @@ describe("register mutation", () => {
     expect(errors).toBeDefined();
     expect(errors[0].message).toContain("already exists");
   });
+
+  it("rejects duplicate email case-insensitively", async () => {
+    await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ email: "jane@example.com" }),
+    });
+
+    const res = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ email: "JANE@EXAMPLE.COM", name: "Jane Upper" }),
+    });
+
+    const errors = (res.body as any).singleResult.errors;
+    expect(errors).toBeDefined();
+    expect(errors[0].message).toContain("already exists");
+  });
+
+  it("allows different emails to register independently", async () => {
+    const res1 = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ email: "alice@example.com" }),
+    });
+    const res2 = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ email: "bob@example.com", name: "Bob" }),
+    });
+
+    expect((res1.body as any).singleResult.errors).toBeUndefined();
+    expect((res2.body as any).singleResult.errors).toBeUndefined();
+    expect((res1.body as any).singleResult.data.register.id).not.toBe(
+      (res2.body as any).singleResult.data.register.id
+    );
+  });
+
+  // --- Input sanitisation ---
+
+  it("stores trimmed name from input with leading/trailing spaces", async () => {
+    const res = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ name: "  Jane Doe  " }),
+    });
+
+    const data = (res.body as any).singleResult.data;
+    expect(data.register.name).toBe("Jane Doe");
+  });
+
+  it("does not break on names containing special characters", async () => {
+    const res = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ name: "O'Brien-José <script>" }),
+    });
+
+    const data = (res.body as any).singleResult.data;
+    expect(data.register.name).toBe("O'Brien-José <script>");
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -272,25 +340,29 @@ describe("register mutation", () => {
 // ---------------------------------------------------------------------------
 
 describe("lead query", () => {
-  it("returns a lead by id with services", async () => {
+  it("returns a lead by id with all fields and services", async () => {
     const createRes = await server.executeOperation({
       query: REGISTER_MUTATION,
       variables: validInput({ services: ["delivery", "payment"] }),
     });
-    const id = (createRes.body as any).singleResult.data.register.id;
+    const created = (createRes.body as any).singleResult.data.register;
 
     const res = await server.executeOperation({
       query: LEAD_QUERY,
-      variables: { id },
+      variables: { id: created.id },
     });
 
     const data = (res.body as any).singleResult.data;
-    expect(data.lead.id).toBe(id);
+    expect(data.lead.id).toBe(created.id);
     expect(data.lead.name).toBe("Jane Doe");
+    expect(data.lead.email).toBe("jane@example.com");
+    expect(data.lead.mobile).toBe("0412345678");
+    expect(data.lead.postcode).toBe("2000");
     expect(data.lead.services.map((s: any) => s.key).sort()).toEqual([
       "delivery",
       "payment",
     ]);
+    expect(data.lead.createdAt).toBeDefined();
   });
 
   it("returns null for non-existent lead", async () => {
@@ -301,6 +373,37 @@ describe("lead query", () => {
 
     const data = (res.body as any).singleResult.data;
     expect(data.lead).toBeNull();
+  });
+
+  it("returns correct services per lead when multiple leads exist", async () => {
+    const res1 = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ email: "a@a.com", services: ["delivery"] }),
+    });
+    const res2 = await server.executeOperation({
+      query: REGISTER_MUTATION,
+      variables: validInput({ email: "b@b.com", services: ["pick-up", "payment"] }),
+    });
+
+    const id1 = (res1.body as any).singleResult.data.register.id;
+    const id2 = (res2.body as any).singleResult.data.register.id;
+
+    const lead1 = await server.executeOperation({
+      query: LEAD_QUERY,
+      variables: { id: id1 },
+    });
+    const lead2 = await server.executeOperation({
+      query: LEAD_QUERY,
+      variables: { id: id2 },
+    });
+
+    expect(
+      (lead1.body as any).singleResult.data.lead.services.map((s: any) => s.key)
+    ).toEqual(["delivery"]);
+
+    expect(
+      (lead2.body as any).singleResult.data.lead.services.map((s: any) => s.key).sort()
+    ).toEqual(["payment", "pick-up"]);
   });
 });
 
@@ -454,6 +557,104 @@ describe("leads query", () => {
     const data = (res.body as any).singleResult.data;
     expect(data.leads.limit).toBeLessThanOrEqual(100);
   });
+
+  it("floors negative limit to 1", async () => {
+    await seedLeads(3);
+
+    const res = await server.executeOperation({
+      query: LEADS_QUERY,
+      variables: { limit: -5 },
+    });
+
+    const data = (res.body as any).singleResult.data;
+    expect(data.leads.limit).toBe(1);
+    expect(data.leads.items).toHaveLength(1);
+  });
+
+  it("floors negative offset to 0", async () => {
+    await seedLeads(3);
+
+    const res = await server.executeOperation({
+      query: LEADS_QUERY,
+      variables: { limit: 10, offset: -10 },
+    });
+
+    const data = (res.body as any).singleResult.data;
+    expect(data.leads.offset).toBe(0);
+    expect(data.leads.items).toHaveLength(3);
+  });
+
+  it("returns empty list when no leads exist", async () => {
+    const res = await server.executeOperation({
+      query: LEADS_QUERY,
+      variables: {},
+    });
+
+    const data = (res.body as any).singleResult.data;
+    expect(data.leads.items).toHaveLength(0);
+    expect(data.leads.total).toBe(0);
+  });
+
+  it("returns 0 total when filtering by a type no lead has", async () => {
+    await seedLeads(4);
+
+    const res = await server.executeOperation({
+      query: LEADS_QUERY,
+      variables: { serviceType: "payment" },
+    });
+
+    const data = (res.body as any).singleResult.data;
+    expect(data.leads.total).toBe(0);
+    expect(data.leads.items).toHaveLength(0);
+  });
+
+  it("includes services for each lead in list results (N+1 batch)", async () => {
+    for (let i = 0; i < 3; i++) {
+      await server.executeOperation({
+        query: REGISTER_MUTATION,
+        variables: validInput({
+          name: `User ${i}`,
+          email: `batch${i}@example.com`,
+          services: i === 0 ? ["delivery"] : ["delivery", "pick-up"],
+        }),
+      });
+    }
+
+    const res = await server.executeOperation({
+      query: LEADS_QUERY,
+      variables: {},
+    });
+
+    const data = (res.body as any).singleResult.data;
+    expect(data.leads.items).toHaveLength(3);
+
+    data.leads.items.forEach((lead: any) => {
+      expect(lead.services.length).toBeGreaterThan(0);
+      expect(lead.services[0].key).toBeDefined();
+    });
+  });
+
+  it("filtering applies to total count, not just current page", async () => {
+    for (let i = 0; i < 10; i++) {
+      await server.executeOperation({
+        query: REGISTER_MUTATION,
+        variables: validInput({
+          name: `User ${i}`,
+          email: `total${i}@example.com`,
+          services: i < 3 ? ["payment"] : ["delivery"],
+        }),
+      });
+    }
+
+    const res = await server.executeOperation({
+      query: LEADS_QUERY,
+      variables: { limit: 1, offset: 0, serviceType: "payment" },
+    });
+
+    const data = (res.body as any).singleResult.data;
+    expect(data.leads.items).toHaveLength(1);
+    expect(data.leads.total).toBe(3);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -474,5 +675,33 @@ describe("serviceTypes query", () => {
         { key: "pick-up", label: "Pick-up" },
       ])
     );
+  });
+
+  it("returns service types sorted by key", async () => {
+    const res = await server.executeOperation({
+      query: `query { serviceTypes { key } }`,
+    });
+
+    const data = (res.body as any).singleResult.data;
+    const keys = data.serviceTypes.map((t: any) => t.key);
+    expect(keys).toEqual([...keys].sort());
+  });
+
+  it("reflects dynamically added and removed service types", async () => {
+    await db("service_types").insert({ key: "dine-in", label: "Dine-in" });
+
+    const res1 = await server.executeOperation({
+      query: `query { serviceTypes { key } }`,
+    });
+    const keys1 = (res1.body as any).singleResult.data.serviceTypes.map((t: any) => t.key);
+    expect(keys1).toContain("dine-in");
+
+    await db("service_types").where({ key: "dine-in" }).del();
+
+    const res2 = await server.executeOperation({
+      query: `query { serviceTypes { key } }`,
+    });
+    const keys2 = (res2.body as any).singleResult.data.serviceTypes.map((t: any) => t.key);
+    expect(keys2).not.toContain("dine-in");
   });
 });
