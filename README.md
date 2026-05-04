@@ -1,6 +1,6 @@
 # Brighte Eats — Expression of Interest API
 
-A GraphQL API for collecting and managing expressions of interest for Brighte Eats.
+A GraphQL API and dashboard for collecting and managing expressions of interest for Brighte Eats.
 
 ## How to run
 
@@ -18,13 +18,28 @@ docker compose up -d
 cp .env.example .env
 npm run migrate
 
-# 4. Start the server
+# 4. Start the API server
 npm run dev
 # → GraphQL playground at http://localhost:4000
 
-# 5. Run tests (requires DB to be running)
+# 5. Start the frontend (in a second terminal)
+cd frontend && npm install && npm run dev
+# → Dashboard at http://localhost:5173
+
+# 6. Run tests (requires DB to be running)
 npm test
+
+# 7. Run smoke test (requires API server running)
+npm run smoke
 ```
+
+### Frontend
+
+The `frontend/` directory contains a React + TypeScript dashboard (Vite) with three views:
+
+- **Dashboard** — paginated leads table with service type filter dropdown, click a row for detail
+- **Lead Detail** — full contact info, service interests, timestamps
+- **Register Interest** — form to submit an EOI with live validation feedback
 
 ### Example queries
 
