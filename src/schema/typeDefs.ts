@@ -15,6 +15,13 @@ export const typeDefs = `#graphql
     createdAt: String!
   }
 
+  type ServiceHistoryEntry {
+    id: Int!
+    serviceTypeKey: String!
+    action: String!
+    createdAt: String!
+  }
+
   type ServiceType {
     key: String!
     label: String!
@@ -27,10 +34,30 @@ export const typeDefs = `#graphql
     offset: Int!
   }
 
+  type LeadEdge {
+    node: Lead!
+    cursor: String!
+  }
+
+  type PageInfo {
+    hasNextPage: Boolean!
+    hasPreviousPage: Boolean!
+    startCursor: String
+    endCursor: String
+  }
+
+  type LeadsConnection {
+    edges: [LeadEdge!]!
+    pageInfo: PageInfo!
+    totalCount: Int!
+  }
+
   type Query {
     lead(id: Int!): Lead
     leads(limit: Int = 20, offset: Int = 0, serviceType: String): LeadsPage!
+    leadsConnection(first: Int = 20, after: String, before: String, serviceType: String): LeadsConnection!
     serviceTypes: [ServiceType!]!
+    serviceHistory(leadId: Int!): [ServiceHistoryEntry!]!
   }
 
   type Mutation {
@@ -41,5 +68,7 @@ export const typeDefs = `#graphql
       postcode: String!
       services: [String!]!
     ): Lead!
+
+    updateServices(leadId: Int!, services: [String!]!): Lead!
   }
 `;

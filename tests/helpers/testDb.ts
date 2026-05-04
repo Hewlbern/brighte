@@ -26,6 +26,7 @@ export async function runMigrations(db: Knex): Promise<void> {
 }
 
 export async function cleanDatabase(db: Knex): Promise<void> {
+  await db("lead_service_history").del();
   await db("lead_services").del();
   await db("leads").del();
 }

@@ -12,6 +12,7 @@
     "seed": "knex seed:run --knexfile src/db/knexfile.ts",
     "test": "jest --runInBand --forceExit --detectOpenHandles",
     "test:watch": "jest --runInBand --watch --forceExit --detectOpenHandles",
+    "test:ui": "jest --config jest.ui.config.ts --runInBand --forceExit --detectOpenHandles",
     "smoke": "./scripts/smoke-test.sh"
   },
   "license": "MIT",
@@ -28,6 +29,7 @@
     "@types/jest": "^30.0.0",
     "@types/node": "^25.6.0",
     "jest": "^30.3.0",
+    "puppeteer": "^24.42.0",
     "ts-jest": "^29.4.9",
     "ts-node": "^10.9.2",
     "ts-node-dev": "^2.0.0",
